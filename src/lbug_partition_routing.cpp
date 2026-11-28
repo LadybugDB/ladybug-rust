@@ -217,7 +217,10 @@ lbug::common::offset_t scanParent(
         if (start >= storeSize) {
             return 0;
         }
-        count = std::min(morsel.getMorselSize(), storeSize - start);
+        // Extra parens keep windows.h's function-like `min` macro from expanding
+        // here when building with MSVC (see #63). `NOMINMAX` is also defined
+        // for the shim compile in build.rs.
+        count = (std::min)(morsel.getMorselSize(), storeSize - start);
         // Range-construct (never assign): Value has no copy assignment.
         std::vector<std::vector<Value>> fresh(
             it->second.begin() + start, it->second.begin() + start + count);
