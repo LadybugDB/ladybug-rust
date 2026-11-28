@@ -94,7 +94,10 @@ std::unique_ptr<Database> new_database(std::string_view databasePath, uint64_t b
     // int, so `maxDBSize != -1u` would wrongly treat UINT64_MAX (the "keep
     // engine default" sentinel the Rust binding sends for None) as an
     // explicit value.
-    if (maxDBSize != std::numeric_limits<uint64_t>::max()) {
+    // NB: extra parens around `max` keep windows.h's function-like `max`
+    // macro (pulled in via the prebuilt headers) from expanding here (see #63).
+    // `NOMINMAX` is also defined for the shim compile in build.rs.
+    if (maxDBSize != (std::numeric_limits<uint64_t>::max)()) {
         systemConfig.maxDBSize = maxDBSize;
     }
     if (autoCheckpoint >= 0) {

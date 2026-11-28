@@ -597,6 +597,13 @@ fn build_ffi(
     if link_mode() == "static" {
         build.define("LBUG_STATIC_DEFINE", None);
     }
+    // Prevent windows.h's `min`/`max` function-like macros from breaking
+    // `std::min`/`std::max`/`numeric_limits::max()` in the shim when
+    // building with MSVC (see #63). Defined unconditionally: it is a no-op
+    // elsewhere and also covers cross-compiles to Windows. The affected
+    // call sites additionally use the parenthesised `(std::min)(...)` /
+    // `(std::numeric_limits<T>::max)()` form as local hardening.
+    build.define("NOMINMAX", None);
     build.includes(include_paths);
 
     println!("cargo:rerun-if-env-changed=LBUG_SHARED");
