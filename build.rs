@@ -325,7 +325,22 @@ fn use_prebuilt_lbug(manifest_dir: &Path) -> Option<Vec<PathBuf>> {
     let lib_dir = prebuilt_lib_dir(manifest_dir);
     let link_dir = localize_bundled_symbols(&lib_dir).unwrap_or_else(|| lib_dir.clone());
     println!("cargo:rustc-link-search=native={}", link_dir.display());
-    println!("cargo:rerun-if-changed={}", lib_dir.display());
+    // Never watch the directory itself: Cargo compares the newest mtime under
+    // a watched directory with the time this script started, and the download
+    // above creates `lib_dir` during this run, so the next build would run the
+    // script again (and relink every dependent) for nothing. An archive under
+    // OUT_DIR needs no watching at all, since Cargo owns it and the variables
+    // that select it are already covered by `rerun-if-env-changed`. One in a
+    // shared or legacy cache can be deleted or replaced behind our back, so
+    // watch the files in it (archive and headers); extraction keeps the
+    // release's mtime on them, which is older than this run.
+    if !lib_dir.starts_with(out_dir()) {
+        for entry in std::fs::read_dir(&lib_dir).into_iter().flatten().flatten() {
+            if entry.path().is_file() {
+                println!("cargo:rerun-if-changed={}", entry.path().display());
+            }
+        }
+    }
     emit_lbug_metadata(&prebuilt_source_desc(), &link_dir);
     Some(vec![lib_dir])
 }
