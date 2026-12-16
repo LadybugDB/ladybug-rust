@@ -16,6 +16,56 @@ fn get_target() -> String {
     env::var("PROFILE").unwrap()
 }
 
+/// A `CARGO_CFG_TARGET_*` value of the target being compiled.
+///
+/// `cfg!(target_os = ...)` / `cfg!(windows)` in a build script describe the
+/// *host* the script runs on, not the target; when cross-compiling the two
+/// differ, so decisions about the library being built read these instead.
+fn target_cfg(key: &str) -> String {
+    env::var(format!("CARGO_CFG_TARGET_{key}")).unwrap_or_default()
+}
+
+fn target_os() -> String {
+    target_cfg("OS")
+}
+
+fn target_arch() -> String {
+    target_cfg("ARCH")
+}
+
+fn target_is_windows() -> bool {
+    target_os() == "windows"
+}
+
+/// The `LBUG_OS` / `LBUG_ARCH` values download-liblbug.sh understands for the
+/// target, or `None` when Ladybug publishes no prebuilt archive for it (the
+/// script would otherwise fall back to the build host's `uname` and fetch an
+/// archive for the wrong platform).
+fn prebuilt_platform() -> Option<(&'static str, &'static str)> {
+    // The archives are 64-bit little-endian builds; x32 / ILP32 ABIs and
+    // big-endian aarch64 share the arch name but cannot link them.
+    if target_cfg("POINTER_WIDTH") != "64" || target_cfg("ENDIAN") != "little" {
+        return None;
+    }
+    let arch = match target_arch().as_str() {
+        "x86_64" => "x86_64",
+        // `uname -m` spells it arm64 on macOS; older copies of the script
+        // accept only that spelling there.
+        "aarch64" if target_os() == "macos" => "arm64",
+        "aarch64" => "aarch64",
+        _ => return None,
+    };
+    let os = match (target_os().as_str(), target_cfg("ENV").as_str()) {
+        ("macos", _) => "Darwin",
+        // The Linux archives are built against glibc.
+        ("linux", "gnu") => "Linux",
+        // The Windows archives are MSVC .lib files.
+        ("windows", "msvc") => "Windows",
+        _ => return None,
+    };
+    Some((os, arch))
+}
+
 fn link_openssl() {
     for var in ["OPENSSL_DIR", "OPENSSL_ROOT_DIR"] {
         if let Ok(dir) = env::var(var) {
@@ -153,7 +203,7 @@ fn manifest_dir() -> PathBuf {
 }
 
 fn static_lbug_file_name() -> &'static str {
-    if cfg!(windows) {
+    if target_is_windows() {
         "lbug.lib"
     } else {
         "liblbug.a"
@@ -161,11 +211,16 @@ fn static_lbug_file_name() -> &'static str {
 }
 
 fn prebuilt_cache_key() -> String {
+    // The target platform is part of the key: a shared LBUG_PREBUILT_CACHE_DIR
+    // (or the legacy in-tree cache) can hold the archives of several targets,
+    // e.g. the host's and a cross target's, and they must not be mistaken for
+    // one another.
+    let platform = format!("-{}-{}", target_os(), target_arch());
     // Linux ships more than one static build per release, and the download
     // script picks one with LBUG_LINUX_VARIANT. Keep them in separate cache
     // directories, otherwise switching the variant reuses whichever archive
     // was downloaded first.
-    let variant_suffix = if cfg!(target_os = "linux") {
+    let variant_suffix = if target_os() == "linux" {
         // Same default as download-liblbug.sh, which also treats an empty
         // value as unset.
         let variant = env::var("LBUG_LINUX_VARIANT")
@@ -178,11 +233,11 @@ fn prebuilt_cache_key() -> String {
     };
 
     let source = if let Ok(run_id) = env::var("LBUG_PRECOMPILED_RUN_ID") {
-        format!("run-{run_id}{variant_suffix}")
+        format!("run-{run_id}{platform}{variant_suffix}")
     } else if let Ok(version) = env::var("LBUG_VERSION") {
-        format!("version-{version}{variant_suffix}")
+        format!("version-{version}{platform}{variant_suffix}")
     } else {
-        format!("latest{variant_suffix}")
+        format!("latest{platform}{variant_suffix}")
     };
 
     source
@@ -204,7 +259,8 @@ fn prebuilt_cache_key() -> String {
 /// Cargo owns: a registry checkout under `~/.cargo/registry/src` is meant to be
 /// immutable, and writing the archive there broke `cargo vendor`, read-only
 /// registries and offline builds. An archive already present in the legacy
-/// in-tree cache is still used, so existing checkouts do not download again.
+/// in-tree cache under the current key is still used; archives cached there
+/// under the older keys, which lacked the target platform, are not.
 fn prebuilt_lib_dir(manifest_dir: &Path) -> PathBuf {
     let key = prebuilt_cache_key();
     let legacy = manifest_dir.join(PREBUILT_CACHE_DIR).join(&key).join("lib");
@@ -266,6 +322,19 @@ fn try_download_prebuilt_lbug(manifest_dir: &Path) -> bool {
         return false;
     }
 
+    // Checked before looking in the cache: the cache key carries the target
+    // OS and arch but not its env/ABI, so this is what keeps a musl target
+    // from picking up a glibc archive, or windows-gnu an MSVC one. A
+    // self-built liblbug for such a target goes through LBUG_LIBRARY_DIR +
+    // LBUG_INCLUDE_DIR instead.
+    let Some((script_os, script_arch)) = prebuilt_platform() else {
+        println!(
+            "cargo:warning=No prebuilt liblbug is published for target {}; building from source",
+            env::var("TARGET").unwrap_or_default()
+        );
+        return false;
+    };
+
     let lib_dir = prebuilt_lib_dir(manifest_dir);
     let lib_path = lib_dir.join(static_lbug_file_name());
     if lib_path.exists() {
@@ -279,6 +348,8 @@ fn try_download_prebuilt_lbug(manifest_dir: &Path) -> bool {
         let status = Command::new("sh")
             .arg(&sh_script)
             .env("LBUG_TARGET_DIR", &lib_dir)
+            .env("LBUG_OS", script_os)
+            .env("LBUG_ARCH", script_arch)
             .current_dir(manifest_dir)
             .status();
 
@@ -293,11 +364,14 @@ fn try_download_prebuilt_lbug(manifest_dir: &Path) -> bool {
         }
     }
 
-    if cfg!(windows) && ps_script.exists() {
+    // PowerShell is a tool of the build *host*, hence the host cfg here; the
+    // archive it fetches is the target's.
+    if cfg!(windows) && target_is_windows() && ps_script.exists() {
         let status = std::process::Command::new("powershell")
             .args(["-NoProfile", "-NonInteractive", "-File"])
             .arg(&ps_script)
             .env("LBUG_TARGET_DIR", &lib_dir)
+            .env("LBUG_ARCH", script_arch)
             .current_dir(manifest_dir)
             .status();
 
@@ -642,6 +716,13 @@ fn main() {
     if env::var("DOCS_RS").is_ok() {
         // Do nothing more; we're just building docs and don't need the C++ library
         return;
+    }
+
+    // Variables that pick the library to link. The script also emits
+    // rerun-if-changed lines, so Cargo only re-runs it on changes to these
+    // when they are listed.
+    for var in ["LBUG_LIBRARY_DIR", "LBUG_INCLUDE_DIR", "LBUG_SOURCE_DIR"] {
+        println!("cargo:rerun-if-env-changed={var}");
     }
 
     let manifest_dir = manifest_dir();

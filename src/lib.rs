@@ -25,6 +25,8 @@
 //! By default, the build downloads a precompiled static `liblbug` archive and links it into this
 //! crate. If a precompiled archive is unavailable, the Lbug C++ library will be compiled from
 //! source and statically linked.
+//! The archive is the one for the Cargo target (`--target`), so cross builds link the target's
+//! archive; targets without a published archive (Android, iOS, musl, …) build from source.
 //!
 //! If you want to instead link against a pre-built version of the library, the following environment
 //! variables can be used to configure the build process:
