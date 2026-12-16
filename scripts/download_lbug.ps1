@@ -4,8 +4,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-# Guard: this script is Windows-only by design (build.rs only calls
-# it when cfg!(windows) and no sh is available).
+# Guard: this script is Windows-only by design. build.rs calls it only on a
+# Windows host building for a Windows target, when download_lbug.sh cannot be
+# run or fails.
 if ($env:OS -ne "Windows_NT") {
     Write-Error "download_lbug.ps1 is a Windows-only script. Use download_lbug.sh on this platform."
     exit 1
@@ -26,26 +27,26 @@ if ($LibKind -ne "shared" -and $LibKind -ne "static") {
     exit 1
 }
 
-$Arch = $env:PROCESSOR_ARCHITECTURE
-if ($Arch -eq "AMD64") {
+# LBUG_ARCH selects the archive for a target other than the build host
+# (build.rs sets it from CARGO_CFG_TARGET_ARCH); unset, the host decides.
+$Arch = if ($env:LBUG_ARCH) { $env:LBUG_ARCH } else { $env:PROCESSOR_ARCHITECTURE }
+# -eq is case-insensitive, so "AMD64" also matches "amd64", and so on.
+if ($Arch -eq "AMD64" -or $Arch -eq "x86_64") {
     $Arch = "x86_64"
-} elseif ($Arch -eq "ARM64") {
+} elseif ($Arch -eq "ARM64" -or $Arch -eq "aarch64") {
     $Arch = "arm64"
-}
-
-# Only x86_64 prebuilt archives are published for Windows.
-if ($Arch -ne "x86_64") {
-    Write-Error "Unsupported Windows architecture: $Arch (only x86_64 prebuilt archives are published)"
+} else {
+    Write-Error "Unsupported Windows architecture: $Arch (prebuilt archives are published for x86_64 and arm64)"
     exit 1
 }
 
 if ($LibKind -eq "static") {
-    $Archive = "liblbug-static-windows-x86_64.zip"
-    $ArtifactName = "liblbug-static-windows-x86_64"
+    $Archive = "liblbug-static-windows-${Arch}.zip"
+    $ArtifactName = "liblbug-static-windows-${Arch}"
     $LibName = "lbug.lib"
 } else {
-    $Archive = "liblbug-windows-x86_64.zip"
-    $ArtifactName = "liblbug-windows-x86_64"
+    $Archive = "liblbug-windows-${Arch}.zip"
+    $ArtifactName = "liblbug-windows-${Arch}"
     $LibName = "lbug_shared.dll"
 }
 
