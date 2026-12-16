@@ -19,7 +19,7 @@ fi
 
 LBUG_TARGET_DIR="$CACHE_LIB_DIR" LBUG_LIB_KIND="$LIB_KIND" bash "$UPSTREAM_SCRIPT"
 
-OS="$(uname -s)"
+OS="${LBUG_OS:-$(uname -s)}"
 if [ "$LIB_KIND" = "shared" ]; then
   case "$OS" in
     Darwin)
@@ -28,7 +28,7 @@ if [ "$LIB_KIND" = "shared" ]; then
     Linux)
       LIB_PATH="$CACHE_LIB_DIR/liblbug.so"
       ;;
-    MINGW*|MSYS*|CYGWIN*)
+    Windows|MINGW*|MSYS*|CYGWIN*)
       LIB_PATH="$CACHE_LIB_DIR/lbug_shared.dll"
       ;;
     *)
@@ -38,7 +38,7 @@ if [ "$LIB_KIND" = "shared" ]; then
   esac
 else
   case "$OS" in
-    MINGW*|MSYS*|CYGWIN*)
+    Windows|MINGW*|MSYS*|CYGWIN*)
       LIB_PATH="$CACHE_LIB_DIR/lbug.lib"
       ;;
     *)
