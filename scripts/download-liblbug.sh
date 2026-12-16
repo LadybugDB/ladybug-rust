@@ -23,61 +23,63 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 TARGET_DIR="${LBUG_TARGET_DIR:-$PROJECT_DIR/lib}"
 
 OS="$(uname -s)"
-ARCH="$(uname -m)"
+ARCH="${LBUG_ARCH:-$(uname -m)}"
 
 case "$OS" in
   Darwin)
     if [ "$ARCH" = "x86_64" ]; then
-      ARCHIVE_ARCH="x86_64"
+      MACOS_ARCHIVE_ARCH="x86_64"
     elif [ "$ARCH" = "arm64" ]; then
-      ARCHIVE_ARCH="arm64"
+      MACOS_ARCHIVE_ARCH="arm64"
     else
       echo "Unsupported macOS architecture: $ARCH" >&2
       exit 1
     fi
     if [ "$LIB_KIND" = "static" ]; then
-      ARCHIVE="liblbug-static-osx-${ARCHIVE_ARCH}.tar.gz"
-      ARTIFACT_NAME="liblbug-static-osx-${ARCHIVE_ARCH}"
+      ARCHIVE="liblbug-static-osx-${MACOS_ARCHIVE_ARCH}.tar.gz"
+      ARTIFACT_NAME="liblbug-static-osx-${MACOS_ARCHIVE_ARCH}"
       LIB_NAME="liblbug.a"
     else
-      ARCHIVE="liblbug-osx-${ARCHIVE_ARCH}.tar.gz"
-      ARTIFACT_NAME="liblbug-osx-${ARCHIVE_ARCH}"
+      ARCHIVE="liblbug-osx-${MACOS_ARCHIVE_ARCH}.tar.gz"
+      ARTIFACT_NAME="liblbug-osx-${MACOS_ARCHIVE_ARCH}"
       LIB_NAME="liblbug.dylib"
     fi
     ;;
   Linux)
     if [ "$ARCH" = "x86_64" ]; then
-      ARCHIVE_ARCH="x86_64"
+      LINUX_ARCHIVE_ARCH="x86_64"
     elif [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then
-      ARCHIVE_ARCH="aarch64"
+      LINUX_ARCHIVE_ARCH="aarch64"
     else
       echo "Unsupported Linux architecture: $ARCH" >&2
       exit 1
     fi
     if [ "$LIB_KIND" = "static" ]; then
-      ARCHIVE="liblbug-static-linux-${ARCHIVE_ARCH}-${LINUX_VARIANT}.tar.gz"
-      ARTIFACT_NAME="liblbug-static-linux-${ARCHIVE_ARCH}-${LINUX_VARIANT}"
+      ARCHIVE="liblbug-static-linux-${LINUX_ARCHIVE_ARCH}-${LINUX_VARIANT}.tar.gz"
+      ARTIFACT_NAME="liblbug-static-linux-${LINUX_ARCHIVE_ARCH}-${LINUX_VARIANT}"
       LIB_NAME="liblbug.a"
     else
-      ARCHIVE="liblbug-linux-${ARCHIVE_ARCH}.tar.gz"
-      ARTIFACT_NAME="liblbug-linux-${ARCHIVE_ARCH}"
+      ARCHIVE="liblbug-linux-${LINUX_ARCHIVE_ARCH}.tar.gz"
+      ARTIFACT_NAME="liblbug-linux-${LINUX_ARCHIVE_ARCH}"
       LIB_NAME="liblbug.so"
     fi
     ;;
   MINGW*|MSYS*|CYGWIN*)
-    if [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "AMD64" ]; then
-      ARCHIVE_ARCH="x86_64"
+    if [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "AMD64" ] || [ "$ARCH" = "amd64" ]; then
+      WINDOWS_ARCHIVE_ARCH="x86_64"
+    elif [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ] || [ "$ARCH" = "ARM64" ]; then
+      WINDOWS_ARCHIVE_ARCH="arm64"
     else
       echo "Unsupported Windows architecture: $ARCH" >&2
       exit 1
     fi
     if [ "$LIB_KIND" = "static" ]; then
-      ARCHIVE="liblbug-static-windows-${ARCHIVE_ARCH}.zip"
-      ARTIFACT_NAME="liblbug-static-windows-${ARCHIVE_ARCH}"
+      ARCHIVE="liblbug-static-windows-${WINDOWS_ARCHIVE_ARCH}.zip"
+      ARTIFACT_NAME="liblbug-static-windows-${WINDOWS_ARCHIVE_ARCH}"
       LIB_NAME="lbug.lib"
     else
-      ARCHIVE="liblbug-windows-${ARCHIVE_ARCH}.zip"
-      ARTIFACT_NAME="liblbug-windows-${ARCHIVE_ARCH}"
+      ARCHIVE="liblbug-windows-${WINDOWS_ARCHIVE_ARCH}.zip"
+      ARTIFACT_NAME="liblbug-windows-${WINDOWS_ARCHIVE_ARCH}"
       LIB_NAME="lbug_shared.dll"
     fi
     ;;
@@ -130,7 +132,7 @@ else
   SOURCE_DESC="$(fetch_release_archive)"
 fi
 
-if [ "${ARCHIVE##*.}" = "zip" ]; then
+if [[ "$ARCHIVE" == *.zip ]]; then
   unzip -o "$TMPDIR/$ARCHIVE" -d "$TARGET_DIR"
 else
   tar xzf "$TMPDIR/$ARCHIVE" -C "$TARGET_DIR"
