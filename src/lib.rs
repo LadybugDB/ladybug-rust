@@ -27,6 +27,9 @@
 //! source and statically linked.
 //! The archive is the one for the Cargo target (`--target`), so cross builds link the target's
 //! archive; targets without a published archive (Android, iOS, musl, …) build from source.
+//! When cross-compiling, the host's OpenSSL directories and `pkg-config` are not used: point
+//! `OPENSSL_DIR` at the target's OpenSSL, or set `PKG_CONFIG_ALLOW_CROSS=1` with a pkg-config set
+//! up for the target.
 //!
 //! If you want to instead link against a pre-built version of the library, the following environment
 //! variables can be used to configure the build process:
