@@ -37,6 +37,21 @@ fn target_is_windows() -> bool {
     target_os() == "windows"
 }
 
+fn target_is_msvc() -> bool {
+    target_cfg("ENV") == "msvc"
+}
+
+fn target_is_apple() -> bool {
+    target_cfg("VENDOR") == "apple"
+}
+
+/// Whether this build runs on a different platform than it targets. Host
+/// library directories (Homebrew, /usr/lib) only hold usable libraries when it
+/// does not.
+fn is_cross_compiling() -> bool {
+    env::var("HOST").ok() != env::var("TARGET").ok()
+}
+
 /// The `LBUG_OS` / `LBUG_ARCH` values download-liblbug.sh understands for the
 /// target, or `None` when Ladybug publishes no prebuilt archive for it (the
 /// script would otherwise fall back to the build host's `uname` and fetch an
@@ -67,6 +82,11 @@ fn prebuilt_platform() -> Option<(&'static str, &'static str)> {
 }
 
 fn link_openssl() {
+    // Declared up front so they are tracked even when OPENSSL_DIR returns
+    // early below; they are how a cross build finds the target's OpenSSL.
+    for var in ["OPENSSL_DIR", "OPENSSL_ROOT_DIR", "PKG_CONFIG_ALLOW_CROSS"] {
+        println!("cargo:rerun-if-env-changed={var}");
+    }
     for var in ["OPENSSL_DIR", "OPENSSL_ROOT_DIR"] {
         if let Ok(dir) = env::var(var) {
             let path = PathBuf::from(&dir);
@@ -82,10 +102,22 @@ fn link_openssl() {
         Err(e) => println!("cargo:warning=vcpkg did not find openssl: {e}"),
     }
 
-    if let Ok(output) = Command::new("pkg-config")
-        .args(["--variable=libdir", "openssl"])
-        .output()
-    {
+    // pkg-config reports the host's libraries unless it was set up for the
+    // target, so when cross-compiling it is only asked if PKG_CONFIG_ALLOW_CROSS
+    // is set (and not "0"). This is a simplified subset of the pkg-config
+    // crate's rules, which also accept target-suffixed variables and a custom
+    // PKG_CONFIG / PKG_CONFIG_SYSROOT_DIR; OPENSSL_DIR is the other way in.
+    let pkg_config_usable =
+        !is_cross_compiling() || env::var("PKG_CONFIG_ALLOW_CROSS").is_ok_and(|v| v != "0");
+    let pkg_config = if pkg_config_usable {
+        Command::new("pkg-config")
+            .args(["--variable=libdir", "openssl"])
+            .output()
+            .ok()
+    } else {
+        None
+    };
+    if let Some(output) = pkg_config {
         if output.status.success() {
             let lib_dir = String::from_utf8_lossy(&output.stdout).trim().to_string();
             if !lib_dir.is_empty() {
@@ -97,8 +129,7 @@ fn link_openssl() {
         }
     }
 
-    #[cfg(target_os = "macos")]
-    {
+    if target_os() == "macos" && !is_cross_compiling() {
         for prefix in [
             "/opt/homebrew/opt/openssl/lib",
             "/usr/local/opt/openssl/lib",
@@ -111,9 +142,22 @@ fn link_openssl() {
         }
     }
 
-    #[cfg(not(windows))]
-    {
-        for dir in ["/usr/lib", "/usr/local/lib", "/usr/lib/x86_64-linux-gnu"] {
+    if !target_is_windows() {
+        let mut dirs = Vec::new();
+        if !is_cross_compiling() {
+            dirs.push("/usr/lib".to_string());
+            dirs.push("/usr/local/lib".to_string());
+        }
+        // The Debian/Ubuntu multiarch directory of the *target* arch: a cross
+        // sysroot installs the target's libssl there (e.g.
+        // /usr/lib/aarch64-linux-gnu), while /usr/lib/x86_64-linux-gnu holds
+        // the host's, which the cross linker can only skip as incompatible.
+        // glibc targets only: a musl build must not pick up the host's glibc
+        // libssl from there.
+        if target_os() == "linux" && target_cfg("ENV") == "gnu" {
+            dirs.push(format!("/usr/lib/{}-linux-gnu", target_arch()));
+        }
+        for dir in dirs {
             let path = PathBuf::from(dir);
             if path.is_dir() {
                 println!("cargo:rustc-link-search=native={}", path.display());
@@ -124,10 +168,10 @@ fn link_openssl() {
 
 fn link_libraries(link_bundled_deps: bool) {
     // This also needs to be set by any crates using it if they want to use extensions
-    if !cfg!(windows) && link_mode() == "static" {
+    if !target_is_windows() && link_mode() == "static" {
         println!("cargo:rustc-link-arg=-rdynamic");
     }
-    if cfg!(windows) && link_mode() == "dylib" {
+    if target_is_windows() && link_mode() == "dylib" {
         println!("cargo:rustc-link-lib=dylib=lbug_shared");
     } else if link_mode() == "dylib" {
         println!("cargo:rustc-link-lib={}=lbug", link_mode());
@@ -137,7 +181,7 @@ fn link_libraries(link_bundled_deps: bool) {
         println!("cargo:rustc-link-lib=static=lbug");
     }
     if link_mode() == "static" {
-        if cfg!(windows) {
+        if target_is_windows() {
             println!("cargo:rustc-link-lib=dylib=msvcrt");
             println!("cargo:rustc-link-lib=dylib=shell32");
             println!("cargo:rustc-link-lib=dylib=ole32");
@@ -145,7 +189,7 @@ fn link_libraries(link_bundled_deps: bool) {
             println!("cargo:rustc-link-lib=dylib=crypt32");
             println!("cargo:rustc-link-lib=dylib=user32");
             println!("cargo:rustc-link-lib=dylib=ws2_32");
-        } else if cfg!(target_os = "macos") {
+        } else if target_is_apple() {
             println!("cargo:rustc-link-lib=dylib=c++");
         } else {
             println!("cargo:rustc-link-lib=dylib=stdc++");
@@ -158,7 +202,7 @@ fn link_libraries(link_bundled_deps: bool) {
 
         link_openssl();
 
-        let (ssl_name, crypto_name) = if cfg!(windows) {
+        let (ssl_name, crypto_name) = if target_is_windows() {
             ("libssl", "libcrypto")
         } else {
             ("ssl", "crypto")
@@ -428,7 +472,7 @@ fn localize_bundled_symbols(lib_dir: &Path) -> Option<PathBuf> {
     let requested = env::var("LBUG_LOCALIZE_BUNDLED_SYMBOLS")
         .map(|value| value != "0" && !value.is_empty())
         .unwrap_or(false);
-    if !requested || !cfg!(target_os = "linux") || link_mode() != "static" {
+    if !requested || target_os() != "linux" || link_mode() != "static" {
         return None;
     }
     let archive = lib_dir.join(static_lbug_file_name());
@@ -549,6 +593,7 @@ fn get_lbug_root() -> PathBuf {
     if bundled_root.is_symlink() || bundled_root.is_dir() {
         return bundled_root;
     }
+    // A host filesystem layout check (an in-tree checkout), hence host cfg.
     if cfg!(windows) {
         let in_source_root = manifest_dir.join("../..");
         if in_source_root.join("CMakeLists.txt").exists() {
@@ -614,7 +659,7 @@ fn build_bundled_cmake() -> Vec<PathBuf> {
         .define("BUILD_SHELL", "OFF")
         .define("BUILD_SINGLE_FILE_HEADER", "ON")
         .define("AUTO_UPDATE_GRAMMAR", "OFF");
-    if cfg!(windows) {
+    if target_is_msvc() {
         if Command::new("ninja")
             .arg("--version")
             .stdout(std::process::Stdio::null())
@@ -703,7 +748,7 @@ fn build_ffi(
         println!("cargo:rerun-if-changed=lbug-src/scripts/headers.txt");
     }
 
-    if cfg!(windows) {
+    if target_is_msvc() {
         build.flag("/std:c++20");
         build.flag("/MD");
     } else {
