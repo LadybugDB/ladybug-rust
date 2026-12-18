@@ -98,7 +98,16 @@ try {
     }
 
     $ArchivePath = Join-Path $TmpDir $Archive
-    Expand-Archive -Path $ArchivePath -DestinationPath $TargetDir -Force
+    # Not Expand-Archive: Windows PowerShell 5.1 can pick up PowerShell 7's
+    # Microsoft.PowerShell.Archive module through an inherited PSModulePath
+    # (e.g. a cargo build started from pwsh), and that module calls a
+    # three-argument ZipFile.ExtractToDirectory overload that .NET Framework
+    # lacks. The two-argument overload exists everywhere; it refuses to
+    # overwrite, so extract into the temp dir and copy over $TargetDir.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $ExtractDir = Join-Path $TmpDir "extract"
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($ArchivePath, $ExtractDir)
+    Copy-Item -Path (Join-Path $ExtractDir "*") -Destination $TargetDir -Recurse -Force
 
     Write-Output "Installed ${Archive} from ${SourceDesc} to $TargetDir"
 } finally {
