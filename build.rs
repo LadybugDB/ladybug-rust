@@ -751,6 +751,11 @@ fn build_ffi(
     if target_is_msvc() {
         build.flag("/std:c++20");
         build.flag("/MD");
+        // cc passes no /EH flag, and without one MSVC compiles the shim with
+        // no C++ unwind semantics (warning C4530): an engine exception
+        // propagating through it to cxx's catch skips the destructors of
+        // its locals. Match the engine's own /EHsc (see build_bundled_cmake).
+        build.flag("/EHsc");
     } else {
         build.flag("-std=c++2a");
     }
